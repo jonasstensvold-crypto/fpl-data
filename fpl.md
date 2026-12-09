@@ -1,5 +1,5 @@
 # FPL-data
-Oppdatert: 2026-12-08 17:39 norsk tid
+Oppdatert: 2026-12-09 19:55 norsk tid
 Neste: GW15, frist 2026-12-12 14:30 norsk tid
 
 ## Troppen etter GW14 (bank 5.1m)
@@ -16,7 +16,7 @@ Bytter gjort etter forrige frist vises ikke.
 - Barry (EVE, ANG, 5.7m, form 4.2, 72p) [VK] | ok | GW15 BHA (B, 4); GW16 NFO (B, 2); GW17 SUN (H, 2)
 - Haaland (MCI, ANG, 15.8m, form 6.2, 95p) [K] | ok | GW15 CHE (H, 4); GW16 HUL (H, 2); GW17 NEW (B, 3)
 - Kelleher (BRE, KEE, 5.0m, form 5.2, 56p) [benk] | ok | GW15 FUL (B, 3); GW16 NEW (H, 3); GW17 IPS (B, 2)
-- McGinn (AVL, MID, 5.4m, form 3.2, 50p) [benk] | ok | GW15 COV (B, 2); GW16 CHE (B, 4); GW17 LEE (H, 3)
+- McGinn (AVL, MID, 5.4m, form 1.5, 50p) [benk] | ok | GW15 COV (B, 2); GW16 CHE (B, 4); GW17 LEE (H, 3)
 - Van Hecke (TOT, FOR, 5.3m, form 3.8, 72p) [benk] | ok | GW15 HUL (B, 2); GW16 LIV (B, 4); GW17 BOU (H, 3)
 - Mukiele (SUN, FOR, 5.3m, form 5.2, 50p) [benk] | ok | GW15 NFO (H, 3); GW16 CRY (H, 2); GW17 EVE (B, 3)
 
@@ -40,9 +40,9 @@ Tallet i kampene er FPL sin vanskelighetsgrad 1-5. Salgspris kan avvike fra pris
 - Rudoni (COV, MID, 5.1m, form 7.5, 69p) | ok | GW15 AVL (H, 3); GW16 BOU (B, 4); GW17 CHE (H, 4)
 - O.Dango (BRE, MID, 6.2m, form 7.2, 55p) | ok | GW15 FUL (B, 3); GW16 NEW (H, 3); GW17 IPS (B, 2)
 - Yeremy (CRY, MID, 5.5m, form 6.8, 55p) | ok | GW15 MUN (H, 3); GW16 SUN (B, 3); GW17 ARS (H, 4)
-- B.Fernandes (MUN, MID, 11.6m, form 6.6, 68p) | ok | GW15 CRY (B, 2); GW16 ARS (B, 5); GW17 NFO (H, 3)
-- Alysson (AVL, MID, 5.0m, form 6.6, 45p) | ok | GW15 COV (B, 2); GW16 CHE (B, 4); GW17 LEE (H, 3)
 - Gibbs-White (NFO, MID, 8.0m, form 6.5, 65p) | ok | GW15 SUN (B, 3); GW16 EVE (H, 3); GW17 MUN (B, 3)
+- Caicedo (CHE, MID, 5.3m, form 6.0, 38p) | ok | GW15 MCI (B, 5); GW16 AVL (H, 3); GW17 COV (B, 2)
+- Eze (ARS, MID, 6.2m, form 6.0, 33p) | ok | GW15 BOU (H, 3); GW16 MUN (H, 3); GW17 CRY (B, 2)
 ### ANG
 - Calvert-Lewin (LEE, ANG, 6.3m, form 7.8, 70p) | ok | GW15 LIV (B, 4); GW16 FUL (H, 2); GW17 AVL (B, 3)
 - McBurnie (HUL, ANG, 5.6m, form 7.8, 69p) | ok | GW15 TOT (H, 3); GW16 MCI (B, 5); GW17 LIV (H, 4)
