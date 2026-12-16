@@ -1,23 +1,23 @@
 # FPL-data
-Oppdatert: 2026-12-14 23:31 norsk tid
+Oppdatert: 2026-12-16 02:07 norsk tid
 Neste: GW16, frist 2026-12-19 12:00 norsk tid
 
 ## Troppen etter GW15 (bank 5.4m)
 Bytter gjort etter forrige frist vises ikke.
 - Verbruggen (BHA, KEE, 4.9m, form 5.0, 82p) | ok | GW16 IPS (H, 2); GW17 FUL (B, 2); GW18 TOT (B, 3)
-- Vuskovic (BHA, FOR, 5.5m, form 3.8, 89p) | ok | GW16 IPS (H, 2); GW17 FUL (B, 2); GW18 TOT (B, 3)
-- Van Hecke (TOT, FOR, 5.3m, form 3.0, 72p) | status d, 75 % spillesjanse: Illness - 75% chance of playing | GW16 LIV (B, 4); GW17 BOU (H, 3); GW18 BHA (H, 4)
+- Silva (BOU, FOR, 5.2m, form 4.8, 64p) | ok | GW16 COV (H, 2); GW17 TOT (B, 3); GW18 CRY (B, 2)
 - Mukiele (SUN, FOR, 5.3m, form 4.8, 53p) | ok | GW16 CRY (H, 2); GW17 EVE (B, 3); GW18 MUN (B, 3)
-- Wirtz (LIV, MID, 8.0m, form 7.2, 82p) [K] | ok | GW16 TOT (H, 3); GW17 HUL (B, 3); GW18 AVL (B, 3)
-- Ødegaard (ARS, MID, 6.6m, form 5.0, 75p) | ok | GW16 MUN (H, 2); GW17 CRY (B, 2); GW18 FUL (B, 2)
+- Vuskovic (BHA, FOR, 5.5m, form 3.8, 89p) | ok | GW16 IPS (H, 2); GW17 FUL (B, 2); GW18 TOT (B, 3)
+- Wirtz (LIV, MID, 8.1m, form 7.2, 82p) [K] | ok | GW16 TOT (H, 3); GW17 HUL (B, 3); GW18 AVL (B, 3)
 - Barnes (NEW, MID, 6.5m, form 7.2, 80p) | ok | GW16 BRE (B, 4); GW17 MCI (H, 4); GW18 NFO (H, 2)
+- Ødegaard (ARS, MID, 6.6m, form 5.0, 75p) | ok | GW16 MUN (H, 2); GW17 CRY (B, 2); GW18 FUL (B, 2)
 - Groß (BHA, MID, 6.3m, form 4.4, 92p) | ok | GW16 IPS (H, 2); GW17 FUL (B, 2); GW18 TOT (B, 3)
 - Rudoni (COV, MID, 5.1m, form 6.4, 71p) | ok | GW16 BOU (B, 3); GW17 CHE (H, 3); GW18 BRE (H, 3)
 - Barry (EVE, ANG, 5.7m, form 3.8, 74p) | ok | GW16 NFO (B, 3); GW17 SUN (H, 2); GW18 MCI (H, 4)
 - Haaland (MCI, ANG, 15.8m, form 6.2, 101p) [VK] | ok | GW16 HUL (H, 3); GW17 NEW (B, 3); GW18 EVE (B, 3)
 - Kelleher (BRE, KEE, 5.0m, form 6.4, 67p) [benk] | ok | GW16 NEW (H, 3); GW17 IPS (B, 2); GW18 COV (B, 2)
 - Evanilson (BOU, ANG, 6.7m, form 3.8, 80p) [benk] | ok | GW16 COV (H, 2); GW17 TOT (B, 3); GW18 CRY (B, 2)
-- Silva (BOU, FOR, 5.2m, form 4.8, 64p) [benk] | ok | GW16 COV (H, 2); GW17 TOT (B, 3); GW18 CRY (B, 2)
+- Van Hecke (TOT, FOR, 5.3m, form 3.0, 72p) [benk] | status d, 75 % spillesjanse: Illness - 75% chance of playing | GW16 LIV (B, 4); GW17 BOU (H, 3); GW18 BHA (H, 4)
 - Truffert (BOU, FOR, 5.4m, form 2.6, 46p) [benk] | ok | GW16 COV (H, 2); GW17 TOT (B, 3); GW18 CRY (B, 2)
 
 ## Byttekandidater (hoyest form, ikke i troppen)
