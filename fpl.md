@@ -1,5 +1,5 @@
 # FPL-data
-Oppdatert: 2026-12-16 02:07 norsk tid
+Oppdatert: 2026-12-16 16:57 norsk tid
 Neste: GW16, frist 2026-12-19 12:00 norsk tid
 
 ## Troppen etter GW15 (bank 5.4m)
