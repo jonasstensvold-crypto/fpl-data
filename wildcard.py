@@ -3,6 +3,9 @@
 Bruk:  python wildcard.py            (budsjett = lagverdien din minus 0.2m)
        python wildcard.py 101.5      (eget budsjett i millioner)
        python wildcard.py --runder 1 (free hit: bare neste runde teller)
+       python wildcard.py --profil trygg     (mange eier dem, lite svingninger: beskytter plasseringen)
+       python wildcard.py --profil offensiv  (få eier dem, store svingninger: sjanse til å klatre)
+Standard er --profil balansert, som bare ser på forventede poeng.
 """
 import itertools
 import sys
@@ -13,11 +16,18 @@ from fpl import POS, TEAM_ID, Model, get
 FORMATIONS = [(3, 4, 3), (3, 5, 2), (4, 4, 2), (4, 3, 3), (4, 5, 1), (5, 3, 2), (5, 4, 1)]
 SQUAD = {1: 2, 2: 5, 3: 5, 4: 3}
 BENCH_WEIGHT = 0.1   # benken teller litt, den kommer inn ved skader og blanke runder
+# Hvor mye risiko teller: + søker svingninger og lav eierandel, - unngår dem
+PROFILES = {"trygg": -0.3, "balansert": 0.0, "offensiv": 0.3}
 
 
-def solve(m, budget, horizon):
+def solve(m, budget, horizon, risk=0.0):
     gws = m.gws[:horizon]
-    xp = {p["id"]: m.xp(p, gws) for p in m.players.values()}
+    weight = sum(0.9 ** i for i in range(len(gws)))
+    # Relativ risiko: svingninger du ikke deler med andre (1 - eierandel), i xP-enheter
+    rel = {p["id"]: weight * (1 - m.own(p)) * sum(m.sd_gw(p, g) for g in gws) / len(gws)
+           for p in m.players.values()}
+    xp = {p["id"]: m.xp(p, gws) + risk * rel[p["id"]] for p in m.players.values()}
+    true_xp = {p["id"]: m.xp(p, gws) for p in m.players.values()}
     xp1 = {p["id"]: m.xp_gw(p, gws[0]) for p in m.players.values()}
     usable = [p for p in m.players.values() if p["status"] in ("a", "d") and p["can_transact"]]
     by_pos = {k: sorted((p for p in usable if p["element_type"] == k), key=lambda p: -xp[p["id"]])
@@ -110,12 +120,19 @@ def solve(m, budget, horizon):
         v = value(xi, bench)
         if best is None or v > best[0]:
             best = (v, (d, mid, f), xi, bench)
-    return best, xp, xp1, gws
+    return best, true_xp, xp1, gws
 
 
 def main():
     args = sys.argv[1:]
     horizon = None
+    profile = "balansert"
+    if "--profil" in args:
+        i = args.index("--profil")
+        profile = args[i + 1]
+        del args[i:i + 2]
+        if profile not in PROFILES:
+            sys.exit(f"Ukjent profil {profile}, bruk {', '.join(PROFILES)}")
     if "--runder" in args:
         i = args.index("--runder")
         horizon = int(args[i + 1])
@@ -128,7 +145,7 @@ def main():
     else:
         budget = get(f"entry/{TEAM_ID}/event/{cur['id']}/picks/")["entry_history"]["value"] - 2
     m = Model(boot, get("fixtures/"), nxt["id"])
-    best, xp, xp1, gws = solve(m, budget, horizon or len(m.gws))
+    best, xp, xp1, gws = solve(m, budget, horizon or len(m.gws), PROFILES[profile])
     if not best:
         print("Fant ikke noe lovlig lag innenfor budsjettet.")
         return
@@ -136,15 +153,18 @@ def main():
     t = m.teams
     order = sorted(xi, key=lambda p: -xp1[p["id"]])
     cost = sum(p["now_cost"] for p in xi + bench)
-    print(f"Wildcard for GW{gws[0]}-GW{gws[-1]}: formasjon {'-'.join(map(str, form))}, "
+    print(f"Wildcard ({profile}) for GW{gws[0]}-GW{gws[-1]}: formasjon {'-'.join(map(str, form))}, "
           f"pris {cost / 10:.1f}m av {budget / 10:.1f}m (bank {(budget - cost) / 10:.1f}m)")
-    print(f"Kaptein: {order[0]['web_name']}, visekaptein: {order[1]['web_name']}\n")
-    print(f"| Pos | Spiller | Klubb | Pris | xP neste | xP {len(gws)} | Kamper |")
-    print("|---|---|---|---|---|---|---|")
+    print(f"Kaptein: {order[0]['web_name']}, visekaptein: {order[1]['web_name']}")
+    print(f"Startelleveren: xP {sum(xp[p['id']] for p in xi):.1f}, "
+          f"snitt eierandel {sum(m.own(p) for p in xi) / 11:.0%}\n")
+    print(f"| Pos | Spiller | Klubb | Pris | xP neste | ± | Eid | xP {len(gws)} | Kamper |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for p in sorted(xi, key=lambda p: (p["element_type"], -xp[p["id"]])) + bench:
         mark = " (benk)" if p in bench else ""
         print(f"| {POS[p['element_type']]} | {p['web_name']}{mark} | {t[p['team']]} | "
-              f"{p['now_cost'] / 10:.1f} | {xp1[p['id']]:.1f} | {xp[p['id']]:.1f} | "
+              f"{p['now_cost'] / 10:.1f} | {xp1[p['id']]:.1f} | {m.sd_gw(p, gws[0]):.1f} | "
+              f"{m.own(p):.0%} | {xp[p['id']]:.1f} | "
               f"{m.fixtures_text(p['team'], 4)} |")
 
 

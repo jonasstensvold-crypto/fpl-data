@@ -23,7 +23,10 @@ POS = {1: "KEE", 2: "FOR", 3: "MID", 4: "ANG"}
 HORIZON = 8          # runder fremover i langtidsplanen
 DECAY = 0.9          # vekt per runde lenger frem (1, 0.9, 0.81, ...)
 NET_ALERT = 150_000  # netto overganger denne runden som gir prisvarsel
-SHRINK = 900         # minutter før egne tall veier like mye som posisjonssnittet
+# Modellens spredning var ca. 35 % for lav mot faktiske poeng per kamp (sjekket GW1-15 2026/27),
+# fordi den ikke fanger usikkerheten i selve xG-tallene. Derfor skaleres den opp.
+SD_SCALE = 1.35
+SHRINK = 900        # minutter før egne tall veier like mye som posisjonssnittet
 
 GOAL_PTS = {1: 10, 2: 6, 3: 5, 4: 4}
 CS_PTS = {1: 4, 2: 4, 3: 1, 4: 0}
@@ -112,6 +115,10 @@ class Model:
         return min(1.0, c + 0.25 * i)           # skadde kommer gradvis tilbake
 
     def xp_game(self, p, opp, home):
+        return self.game(p, opp, home)[0]
+
+    def game(self, p, opp, home):
+        """(forventede poeng, varians) for én kamp."""
         k = p["element_type"]
         mins = self.start_rate(p) * 85 + (1 - self.start_rate(p)) * 15
         play60 = self.start_rate(p) * 0.92
@@ -121,19 +128,42 @@ class Model:
         def_f = self.att[opp] / self.avg_att / home_f            # sterkt angrep hos motstander = flere baklengs
         xga = self.avg_dfn * def_f * (self.dfn[p["team"]] / self.avg_dfn)
 
+        # Hver del: forventning og varians (mål/assist/bonus ~ Poisson, CS/DC ~ ja/nei)
+        goals = self.per90(p, "expected_goals") * share * att_f
+        assists = self.per90(p, "expected_assists") * share * att_f
+        bonus = self.per90(p, "bonus") * share
         pts = 2 * play60 + 1 * (1 - play60) * (mins > 0)
-        pts += self.per90(p, "expected_goals") * share * att_f * GOAL_PTS[k]
-        pts += self.per90(p, "expected_assists") * share * att_f * 3
-        pts += self.per90(p, "bonus") * share
+        var = play60 * (1 - play60)
+        pts += goals * GOAL_PTS[k] + assists * 3 + bonus
+        var += goals * GOAL_PTS[k] ** 2 + assists * 9 + bonus * 2.5
         if k in (1, 2, 3):
-            pts += play60 * math.exp(-xga) * CS_PTS[k]
+            cs = play60 * math.exp(-xga)
+            pts += cs * CS_PTS[k]
+            var += cs * (1 - cs) * CS_PTS[k] ** 2
         if k in (1, 2):
             pts -= play60 * xga / 2
+            var += play60 * xga / 4
         if k == 1:
-            pts += self.per90(p, "saves") * share / 3
+            saves = self.per90(p, "saves") * share
+            pts += saves / 3
+            var += saves / 9
         else:
-            pts += 2 * play60 * poisson_at_least(self.per90(p, "defensive_contribution"), DC_LIMIT[k])
-        return pts
+            dc = play60 * poisson_at_least(self.per90(p, "defensive_contribution"), DC_LIMIT[k])
+            pts += 2 * dc
+            var += 4 * dc * (1 - dc)
+        return pts, var
+
+    def sd_gw(self, p, gw):
+        """Standardavvik for poengene i én runde: hvor mye de svinger rundt xP."""
+        a = self.availability(p, self.gws.index(gw))
+        g = [self.game(p, o, h) for o, h in self.games.get((p["team"], gw), [])]
+        mean = sum(x for x, _ in g)
+        var = sum(v for _, v in g)
+        return SD_SCALE * math.sqrt(a * var + a * (1 - a) * mean ** 2)
+
+    def own(self, p):
+        """Eierandel blant alle FPL-managere, 0-1."""
+        return float(p["selected_by_percent"]) / 100
 
     def xp_gw(self, p, gw):
         key = (p["id"], gw)
@@ -170,7 +200,9 @@ def build(get=get, team_id=TEAM_ID):
     deadline = datetime.fromisoformat(nxt["deadline_time"].replace("Z", "+00:00"))
     out.append(f"Neste: GW{nxt['id']}, frist {deadline.astimezone(OSLO):%Y-%m-%d %H:%M} norsk tid")
     out.append(f"xP = forventede poeng fra langtidsmodellen. «xP {len(m.gws)}» er vektet sum for "
-               f"GW{m.gws[0]}-GW{m.gws[-1]}, der hver runde fremover teller {DECAY:.0%} av forrige.")
+               f"GW{m.gws[0]}-GW{m.gws[-1]}, der hver runde fremover teller {DECAY:.0%} av forrige. "
+               "«±» er spredning (standardavvik): hvor mye poengene typisk svinger rundt xP i én runde. "
+               "«eid» er andelen av alle managere som har spilleren.")
 
     gw = cur["id"]
     picks = get(f"entry/{team_id}/event/{gw}/picks/")
@@ -193,8 +225,9 @@ def build(get=get, team_id=TEAM_ID):
         if p.get("news"):
             status += f": {p['news']}"
         return (f"- {p['web_name']} ({teams[p['team']]}, {POS[p['element_type']]}, "
-                f"{p['now_cost'] / 10:.1f}m){extra} | xP neste {m.xp_gw(p, m.gws[0]):.1f}, "
-                f"xP {H} {m.xp(p):.1f} | {status} | " + m.fixtures_text(p["team"]))
+                f"{p['now_cost'] / 10:.1f}m){extra} | xP neste {m.xp_gw(p, m.gws[0]):.1f} "
+                f"±{m.sd_gw(p, m.gws[0]):.1f}, xP {H} {m.xp(p):.1f} | eid {m.own(p):.0%} | "
+                f"{status} | " + m.fixtures_text(p["team"]))
 
     # Varsler: skader, prisendringer, spillere mange selger, blanke runder
     alerts = []
@@ -217,10 +250,32 @@ def build(get=get, team_id=TEAM_ID):
 
     # Kapteinsvalg for neste runde blant de 11 som starter
     cap = sorted(starters, key=lambda p: m.xp_gw(p, m.gws[0]), reverse=True)[:5]
-    out += ["", f"## Kapteinskandidater GW{m.gws[0]}"]
+    out += ["", f"## Kapteinskandidater GW{m.gws[0]}",
+            "Høy eierandel = trygt for plasseringen (mange får de samme poengene). "
+            "Lav eierandel og høy spredning = sjanse til å klatre, men også å falle."]
     for i, p in enumerate(cap, 1):
-        out.append(f"{i}. {p['web_name']} ({teams[p['team']]}) xP {m.xp_gw(p, m.gws[0]):.1f} | "
+        kind = "trygg" if m.own(p) >= 0.25 else "differensial" if m.own(p) < 0.10 else "middels"
+        out.append(f"{i}. {p['web_name']} ({teams[p['team']]}) xP {m.xp_gw(p, m.gws[0]):.1f} "
+                   f"±{m.sd_gw(p, m.gws[0]):.1f}, eid {m.own(p):.0%} ({kind}) | "
                    + m.fixtures_text(p["team"], 1))
+
+    # Spillere mange eier som du mangler: de koster deg plasseringer når de leverer
+    missing = sorted((p for p in players.values() if p["id"] not in mine and m.own(p) >= 0.20
+                      and p["status"] == "a"), key=lambda p: -m.own(p) * m.xp(p))[:6]
+    out += ["", "## Mye eide spillere du ikke har",
+            "Når disse får poeng, får de fleste andre det også, og du faller relativt."]
+    out += [f"- {p['web_name']} ({teams[p['team']]}, {POS[p['element_type']]}, "
+            f"{p['now_cost'] / 10:.1f}m) eid {m.own(p):.0%}, xP {H} {m.xp(p):.1f}"
+            for p in missing] or ["- Ingen over 20 %."]
+
+    # Differensialer: høy xP, få eier dem
+    diffs = sorted((p for p in players.values() if p["id"] not in mine and m.own(p) < 0.05
+                    and p["status"] == "a" and p["minutes"] >= 450), key=m.xp, reverse=True)[:6]
+    out += ["", "## Differensialer (eid av under 5 %)",
+            "Gir mest plassering per poeng fordi nesten ingen andre har dem."]
+    out += [f"- {p['web_name']} ({teams[p['team']]}, {POS[p['element_type']]}, "
+            f"{p['now_cost'] / 10:.1f}m) eid {m.own(p):.1%}, xP {H} {m.xp(p):.1f}, "
+            f"±{m.sd_gw(p, m.gws[0]):.1f}" for p in diffs]
 
     # Kampprogram for lagene over hele horisonten
     def team_run(t, attack):
