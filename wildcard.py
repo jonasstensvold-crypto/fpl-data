@@ -5,6 +5,7 @@ Bruk:  python wildcard.py            (budsjett = lagverdien din minus 0.2m)
        python wildcard.py --runder 1 (free hit: bare neste runde teller)
        python wildcard.py --profil trygg     (mange eier dem, lite svingninger: beskytter plasseringen)
        python wildcard.py --profil offensiv  (få eier dem, store svingninger: sjanse til å klatre)
+       python wildcard.py --benkboost 17     (benken bygges for bench boost i GW17)
 Standard er --profil balansert, som bare ser på forventede poeng.
 """
 import itertools
@@ -20,7 +21,8 @@ BENCH_WEIGHT = 0.1   # benken teller litt, den kommer inn ved skader og blanke r
 PROFILES = {"trygg": -0.3, "balansert": 0.0, "offensiv": 0.3}
 
 
-def solve(m, budget, horizon, risk=0.0):
+def solve(m, budget, horizon, risk=0.0, bb=None):
+    """bb: runden du vil bruke bench boost. Da teller benkens xP fullt den runden."""
     gws = m.gws[:horizon]
     weight = sum(0.9 ** i for i in range(len(gws)))
     # Relativ risiko: svingninger du ikke deler med andre (1 - eierandel), i xP-enheter
@@ -33,10 +35,15 @@ def solve(m, budget, horizon, risk=0.0):
     by_pos = {k: sorted((p for p in usable if p["element_type"] == k), key=lambda p: -xp[p["id"]])
               for k in POS}
     cand = {k: v[:40] for k, v in by_pos.items()}
+    # Billige spillere med mye xP per million, gode benkevalg
+    cheap = {k: sorted((p for p in v if p["minutes"] >= 450), key=lambda p: -xp[p["id"]] / p["now_cost"])[:15]
+             for k, v in by_pos.items()}
+    bbxp = {p["id"]: m.xp_gw(p, bb) for p in m.players.values()} if bb else {}
 
     def value(xi, bench):
         return (sum(xp[p["id"]] for p in xi) + max(xp1[p["id"]] for p in xi)
-                + BENCH_WEIGHT * sum(xp[p["id"]] for p in bench))
+                + BENCH_WEIGHT * sum(xp[p["id"]] for p in bench)
+                + sum(bbxp.get(p["id"], 0) for p in bench))
 
     def valid(team):
         return (sum(p["now_cost"] for p in team) <= budget
@@ -74,32 +81,45 @@ def solve(m, budget, horizon, risk=0.0):
         if not valid(xi + bench):
             continue
 
-        # Forbedre med enkelt- og dobbeltbytter til ingenting blir bedre
-        cur = value(xi, bench)
+        # Forbedre med enkelt- og dobbeltbytter til ingenting blir bedre.
+        # Med bench boost teller benken fullt i den runden, så den forbedres også.
+        slots = list(range(15 if bb else 11))
+
+        def split(team):
+            return team[:11], team[11:]
+
+        team = xi + bench
+        cur = value(*split(team))
         improved = True
         while improved:
             improved = False
-            for i in range(11):
-                for q in cand[xi[i]["element_type"]]:
-                    t = xi[:i] + [q] + xi[i + 1:]
-                    if valid(t + bench) and value(t, bench) > cur + 1e-9:
-                        xi, cur, improved = t, value(t, bench), True
+            for i in slots:
+                pool = cand[team[i]["element_type"]] + (cheap[team[i]["element_type"]] if i >= 11 else [])
+                for q in pool:
+                    if q in team:
+                        continue
+                    t = team[:i] + [q] + team[i + 1:]
+                    if valid(t) and value(*split(t)) > cur + 1e-9:
+                        team, cur, improved = t, value(*split(t)), True
             if improved:
                 continue
-            for i, j in itertools.combinations(range(11), 2):
-                for q in cand[xi[i]["element_type"]][:25]:
-                    for r in cand[xi[j]["element_type"]][:25]:
-                        if q in xi or r in xi or q is r:
+            for i, j in itertools.combinations(slots, 2):
+                pi = cand[team[i]["element_type"]][:25] + (cheap[team[i]["element_type"]] if i >= 11 else [])
+                pj = cand[team[j]["element_type"]][:25] + (cheap[team[j]["element_type"]] if j >= 11 else [])
+                for q in pi:
+                    for r in pj:
+                        if q in team or r in team or q is r:
                             continue
-                        t = list(xi)
+                        t = list(team)
                         t[i], t[j] = q, r
-                        if value(t, bench) > cur + 1e-9 and valid(t + bench):
-                            xi, cur, improved = t, value(t, bench), True
+                        if value(*split(t)) > cur + 1e-9 and valid(t):
+                            team, cur, improved = t, value(*split(t)), True
                             break
                     if improved:
                         break
                 if improved:
                     break
+        xi, bench = split(team)
 
         # Bruk penger som er igjen på en benk som spiller fast
         for _ in range(8):
@@ -110,7 +130,7 @@ def solve(m, budget, horizon, risk=0.0):
                     if q in xi or q in bench or q["now_cost"] - p["now_cost"] > left:
                         continue
                     t = bench[:i] + [q] + bench[i + 1:]
-                    gain = xp[q["id"]] - xp[p["id"]]
+                    gain = value(xi, t) - value(xi, bench)
                     if gain > 0 and valid(xi + t) and (move is None or gain > move[0]):
                         move = (gain, i, q)
             if not move:
@@ -133,6 +153,11 @@ def main():
         del args[i:i + 2]
         if profile not in PROFILES:
             sys.exit(f"Ukjent profil {profile}, bruk {', '.join(PROFILES)}")
+    bb = None
+    if "--benkboost" in args:
+        i = args.index("--benkboost")
+        bb = int(args[i + 1])
+        del args[i:i + 2]
     if "--runder" in args:
         i = args.index("--runder")
         horizon = int(args[i + 1])
@@ -145,7 +170,9 @@ def main():
     else:
         budget = get(f"entry/{TEAM_ID}/event/{cur['id']}/picks/")["entry_history"]["value"] - 2
     m = Model(boot, get("fixtures/"), nxt["id"])
-    best, xp, xp1, gws = solve(m, budget, horizon or len(m.gws), PROFILES[profile])
+    if bb is not None and bb not in m.gws[:horizon or len(m.gws)]:
+        sys.exit(f"--benkboost må være en runde mellom GW{m.gws[0]} og GW{m.gws[-1]}")
+    best, xp, xp1, gws = solve(m, budget, horizon or len(m.gws), PROFILES[profile], bb)
     if not best:
         print("Fant ikke noe lovlig lag innenfor budsjettet.")
         return
@@ -157,7 +184,18 @@ def main():
           f"pris {cost / 10:.1f}m av {budget / 10:.1f}m (bank {(budget - cost) / 10:.1f}m)")
     print(f"Kaptein: {order[0]['web_name']}, visekaptein: {order[1]['web_name']}")
     print(f"Startelleveren: xP {sum(xp[p['id']] for p in xi):.1f}, "
-          f"snitt eierandel {sum(m.own(p) for p in xi) / 11:.0%}\n")
+          f"snitt eierandel {sum(m.own(p) for p in xi) / 11:.0%}")
+    if bb:
+        print(f"Bench boost GW{bb}: benken gir xP {sum(m.xp_gw(p, bb) for p in bench):.1f} den runden")
+    # Triple captain: beste runde for dette laget, ikke samme runde som wildcard eller bench boost
+    stop = next((c["stop_event"] for c in boot.get("chips", []) if c["name"] == "3xc"
+                 and c["start_event"] <= nxt["id"] <= c["stop_event"]), m.gws[-1])
+    tc = [(max(m.xp_gw(p, g) for p in xi), g, max(xi, key=lambda p: m.xp_gw(p, g)))
+          for g in m.gws if g <= stop and g not in (gws[0], bb)]
+    if tc:
+        x, g, p = max(tc, key=lambda t: t[0])
+        print(f"Triple captain: GW{g} med {p['web_name']} (xP {x:.1f}), siste frist GW{stop}")
+    print()
     print(f"| Pos | Spiller | Klubb | Pris | xP neste | ± | Eid | xP {len(gws)} | Kamper |")
     print("|---|---|---|---|---|---|---|---|---|")
     for p in sorted(xi, key=lambda p: (p["element_type"], -xp[p["id"]])) + bench:

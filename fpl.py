@@ -7,7 +7,11 @@ ikke kortsiktig form:
 - lagstyrke i angrep og forsvar, regnet ut fra xG for og mot hele sesongen
 - clean sheet-sjanse, baklengsmål, redninger, bonus og defensive bidrag
 Runder lenger frem teller mindre (DECAY per runde).
+
+Til slutt blandes modellen med form (FORM_WEIGHT) og kalibreres (CALIB). Testet mot
+GW6-15 2026/27: 75 % modell + 25 % form traff best, og modellen alene spådde ca. 10 % for høyt.
 """
+import itertools
 import json
 import math
 import os
@@ -26,6 +30,8 @@ NET_ALERT = 150_000  # netto overganger denne runden som gir prisvarsel
 # Modellens spredning var ca. 35 % for lav mot faktiske poeng per kamp (sjekket GW1-15 2026/27),
 # fordi den ikke fanger usikkerheten i selve xG-tallene. Derfor skaleres den opp.
 SD_SCALE = 1.35
+FORM_WEIGHT = 0.25   # andel kortsiktig form i prognosen (momentum)
+CALIB = 0.88         # modellen spådde ca. 13 % for høyt i testen (GW6-15), justeres ned
 SHRINK = 900        # minutter før egne tall veier like mye som posisjonssnittet
 
 GOAL_PTS = {1: 10, 2: 6, 3: 5, 4: 4}
@@ -63,6 +69,7 @@ class Model:
         # Kamper spilt per lag, og kommende kamper per (lag, runde)
         self.played = Counter()
         self.games = {}
+        self.fdr = {}   # FPL sin vanskelighetsgrad 1-5, i samme rekkefølge som games
         for f in fixtures:
             if f["finished"]:
                 self.played[f["team_h"]] += 1
@@ -70,6 +77,8 @@ class Model:
             elif f["event"] in self.gws:
                 self.games.setdefault((f["team_h"], f["event"]), []).append((f["team_a"], True))
                 self.games.setdefault((f["team_a"], f["event"]), []).append((f["team_h"], False))
+                self.fdr.setdefault((f["team_h"], f["event"]), []).append(f["team_h_difficulty"])
+                self.fdr.setdefault((f["team_a"], f["event"]), []).append(f["team_a_difficulty"])
 
         # Lagstyrke: xG for og mot per kamp, relativt til ligasnittet
         xg = Counter()
@@ -169,8 +178,13 @@ class Model:
         key = (p["id"], gw)
         if key not in self._cache:
             i = self.gws.index(gw)
-            self._cache[key] = self.availability(p, i) * sum(
-                self.xp_game(p, opp, home) for opp, home in self.games.get((p["team"], gw), []))
+            games = self.games.get((p["team"], gw), [])
+            model = sum(self.xp_game(p, opp, home) for opp, home in games)
+            # Form per kamp, justert for FPL sin vanskelighetsgrad (snitt rundt 1)
+            form = float(p["form"]) * sum(((6 - d) + (0.5 if home else 0)) / 3.25
+                                          for d, (_, home) in zip(self.fdr.get((p["team"], gw), []), games))
+            self._cache[key] = CALIB * self.availability(p, i) * (
+                (1 - FORM_WEIGHT) * model + FORM_WEIGHT * form)
         return self._cache[key]
 
     def xp(self, p, gws=None):
@@ -184,6 +198,61 @@ class Model:
             g = self.games.get((team, gw), [])
             out += [f"GW{gw} {self.teams[o]} ({'H' if h else 'B'})" for o, h in g] or [f"GW{gw} blank"]
         return "; ".join(out)
+
+
+CHIP_NAMES = {"wildcard": "Wildcard", "freehit": "Free hit", "bboost": "Bench boost",
+              "3xc": "Triple captain"}
+
+
+def chip_plan(m, boot, used, picks, next_gw):
+    """Hvilke chips som er igjen i denne halvdelen, og beste runde for hver.
+
+    Topp 1000 bruker nesten alle chips (93-98 %), så ubrukte chips er tapte poeng.
+    Bare én chip per runde: planen fordeler dem på ulike runder.
+    """
+    halves = [c for c in boot.get("chips", []) if c["start_event"] <= next_gw <= c["stop_event"]]
+    left = [c for c in halves if not any(u["name"] == c["name"] and c["start_event"] <= u["event"]
+                                         <= c["stop_event"] for u in used)]
+    out = ["## Chips"]
+    if not left:
+        return out + ["- Ingen chips igjen i denne halvdelen av sesongen."]
+    stop = min(c["stop_event"] for c in left)
+    rounds = [g for g in m.gws if g <= stop]
+    players = [m.players[x["element"]] for x in sorted(picks["picks"], key=lambda x: x["position"])]
+    xi, bench = players[:11], players[11:]
+
+    def gain(name, g):
+        if name == "3xc":
+            return max(m.xp_gw(p, g) for p in xi)           # kapteinen får 3x i stedet for 2x
+        if name == "bboost":
+            return sum(m.xp_gw(p, g) for p in bench)
+        return 0.5 * (stop - g)                              # wildcard/free hit: tidlig gir mest igjen
+
+    names = [c["name"] for c in left]
+    best = None
+    if len(names) <= len(rounds):
+        for gs in itertools.permutations(rounds, len(names)):
+            total = sum(gain(n, g) for n, g in zip(names, gs))
+            if best is None or total > best[0]:
+                best = (total, dict(zip(names, gs)))
+    out.append(f"Igjen før fristen i GW{stop}: " + ", ".join(CHIP_NAMES.get(n, n) for n in names)
+               + f". {len(rounds)} runder igjen, maks én chip per runde.")
+    if best is None:
+        return out + [f"- Du har flere chips enn runder igjen, noen går tapt. Bruk én hver runde fra GW{rounds[0]}."]
+    for n, g in sorted(best[1].items(), key=lambda t: t[1]):
+        if n == "3xc":
+            cap = max(xi, key=lambda p: m.xp_gw(p, g))
+            why = f"{cap['web_name']} som kaptein, xP {m.xp_gw(cap, g):.1f}"
+        elif n == "bboost":
+            why = f"benken din har xP {gain(n, g):.1f} den runden"
+        elif n == "wildcard":
+            why = "tidlig gir nytt lag flest runder. Bygg benken for bench boost etterpå: " \
+                  "python wildcard.py --benkboost <runde>"
+        else:
+            why = "best til en runde med mange blanke eller doble kamper"
+        out.append(f"- GW{g}: {CHIP_NAMES.get(n, n)} ({why})")
+    out.append("Planen gjelder dagens tropp. Endrer du laget, endrer beste runde seg.")
+    return out
 
 
 def build(get=get, team_id=TEAM_ID):
@@ -247,6 +316,7 @@ def build(get=get, team_id=TEAM_ID):
             if n != 1:
                 alerts.append(f"- {p['web_name']}: {'ingen kamp' if n == 0 else 'dobbel runde'} i GW{g}")
     out += ["", "## Varsler"] + (alerts or ["- Ingen varsler for troppen."])
+    out += [""] + chip_plan(m, boot, get(f"entry/{team_id}/history/")["chips"], picks, nxt["id"])
 
     # Kapteinsvalg for neste runde blant de 11 som starter
     cap = sorted(starters, key=lambda p: m.xp_gw(p, m.gws[0]), reverse=True)[:5]
