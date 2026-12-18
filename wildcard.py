@@ -6,7 +6,7 @@ Bruk:  python wildcard.py            (budsjett = lagverdien din minus 0.2m)
        python wildcard.py --profil trygg     (mange eier dem, lite svingninger: beskytter plasseringen)
        python wildcard.py --profil offensiv  (få eier dem, store svingninger: sjanse til å klatre)
        python wildcard.py --benkboost 17     (benken bygges for bench boost i GW17)
-Standard er --profil balansert, som bare ser på forventede poeng.
+Standard er --profil trygg. --profil balansert ser bare på forventede poeng.
 """
 import itertools
 import sys
@@ -18,18 +18,19 @@ FORMATIONS = [(3, 4, 3), (3, 5, 2), (4, 4, 2), (4, 3, 3), (4, 5, 1), (5, 3, 2), 
 SQUAD = {1: 2, 2: 5, 3: 5, 4: 3}
 BENCH_WEIGHT = 0.1   # benken teller litt, den kommer inn ved skader og blanke runder
 # Hvor mye risiko teller: + søker svingninger og lav eierandel, - unngår dem
-PROFILES = {"trygg": -0.3, "balansert": 0.0, "offensiv": 0.3}
+# Risiko = relativ spredning mot alle andre managere, med korrelasjon mellom lagkamerater (fpl.RHO).
+# Trygg er standard: i et utvalg på 2 000 managere ga mye eide lag flere poeng og mindre svingning,
+# og topp 1000 hadde flere malspillere enn snittet. Trygg koster ca. 2 xP over 8 runder og
+# kutter relativ spredning ca. 20-25 %.
+PROFILES = {"trygg": -0.2, "balansert": 0.0, "offensiv": 0.4}
 
 
 def solve(m, budget, horizon, risk=0.0, bb=None):
     """bb: runden du vil bruke bench boost. Da teller benkens xP fullt den runden."""
     gws = m.gws[:horizon]
     weight = sum(0.9 ** i for i in range(len(gws)))
-    # Relativ risiko: svingninger du ikke deler med andre (1 - eierandel), i xP-enheter
-    rel = {p["id"]: weight * (1 - m.own(p)) * sum(m.sd_gw(p, g) for g in gws) / len(gws)
-           for p in m.players.values()}
-    xp = {p["id"]: m.xp(p, gws) + risk * rel[p["id"]] for p in m.players.values()}
-    true_xp = {p["id"]: m.xp(p, gws) for p in m.players.values()}
+    xp = {p["id"]: m.xp(p, gws) for p in m.players.values()}
+    true_xp = xp
     xp1 = {p["id"]: m.xp_gw(p, gws[0]) for p in m.players.values()}
     usable = [p for p in m.players.values() if p["status"] in ("a", "d") and p["can_transact"]]
     by_pos = {k: sorted((p for p in usable if p["element_type"] == k), key=lambda p: -xp[p["id"]])
@@ -43,7 +44,8 @@ def solve(m, budget, horizon, risk=0.0, bb=None):
     def value(xi, bench):
         return (sum(xp[p["id"]] for p in xi) + max(xp1[p["id"]] for p in xi)
                 + BENCH_WEIGHT * sum(xp[p["id"]] for p in bench)
-                + sum(bbxp.get(p["id"], 0) for p in bench))
+                + sum(bbxp.get(p["id"], 0) for p in bench)
+                + (risk * weight * m.rel_sd(xi) if risk else 0.0))
 
     def valid(team):
         return (sum(p["now_cost"] for p in team) <= budget
@@ -146,7 +148,7 @@ def solve(m, budget, horizon, risk=0.0, bb=None):
 def main():
     args = sys.argv[1:]
     horizon = None
-    profile = "balansert"
+    profile = "trygg"
     if "--profil" in args:
         i = args.index("--profil")
         profile = args[i + 1]
@@ -184,7 +186,8 @@ def main():
           f"pris {cost / 10:.1f}m av {budget / 10:.1f}m (bank {(budget - cost) / 10:.1f}m)")
     print(f"Kaptein: {order[0]['web_name']}, visekaptein: {order[1]['web_name']}")
     print(f"Startelleveren: xP {sum(xp[p['id']] for p in xi):.1f}, "
-          f"snitt eierandel {sum(m.own(p) for p in xi) / 11:.0%}")
+          f"snitt eierandel {sum(m.own(p) for p in xi) / 11:.0%}, "
+          f"relativ spredning ±{m.rel_sd(xi):.1f} per runde")
     if bb:
         print(f"Bench boost GW{bb}: benken gir xP {sum(m.xp_gw(p, bb) for p in bench):.1f} den runden")
     # Triple captain: beste runde for dette laget, ikke samme runde som wildcard eller bench boost

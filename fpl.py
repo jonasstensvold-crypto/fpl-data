@@ -26,12 +26,14 @@ OSLO = ZoneInfo("Europe/Oslo")
 POS = {1: "KEE", 2: "FOR", 3: "MID", 4: "ANG"}
 HORIZON = 8          # runder fremover i langtidsplanen
 DECAY = 0.9          # vekt per runde lenger frem (1, 0.9, 0.81, ...)
-NET_ALERT = 150_000  # netto overganger denne runden som gir prisvarsel
 # Modellens spredning var ca. 35 % for lav mot faktiske poeng per kamp (sjekket GW1-15 2026/27),
 # fordi den ikke fanger usikkerheten i selve xG-tallene. Derfor skaleres den opp.
 SD_SCALE = 1.35
 FORM_WEIGHT = 0.25   # andel kortsiktig form i prognosen (momentum)
 CALIB = 0.88         # modellen spådde ca. 13 % for høyt i testen (GW6-15), justeres ned
+# Korrelasjon i poeng mellom lagkamerater i samme runde (målt GW1-15 2026/27, 8 900 par):
+# keeper/forsvar svinger sterkt sammen (clean sheets), angrep mye mindre.
+RHO = {"DD": 0.60, "AA": 0.14, "DA": 0.12}
 SHRINK = 900        # minutter før egne tall veier like mye som posisjonssnittet
 
 GOAL_PTS = {1: 10, 2: 6, 3: 5, 4: 4}
@@ -174,6 +176,50 @@ class Model:
         """Eierandel blant alle FPL-managere, 0-1."""
         return float(p["selected_by_percent"]) / 100
 
+    def _rel_base(self):
+        """Forhåndsregning for rel_sd: alle spillere med eierandel, ingen i ditt lag."""
+        if hasattr(self, "_rb"):
+            return self._rb
+        sd = {pid: sum(self.sd_gw(p, g) for g in self.gws) / len(self.gws)
+              for pid, p in self.players.items() if p["minutes"] > 0 or self.own(p) > 0.01}
+        diag, clubs = 0.0, {}
+        for pid, s in sd.items():
+            p = self.players[pid]
+            a = -self.own(p)
+            g = "D" if p["element_type"] <= 2 else "A"
+            c = clubs.setdefault(p["team"], {"D": 0.0, "A": 0.0, "qD": 0.0, "qA": 0.0})
+            c[g] += a * s
+            c["q" + g] += (a * s) ** 2
+            diag += (a * s) ** 2
+        self._rb = (sd, diag, clubs)
+        return self._rb
+
+    @staticmethod
+    def _club_cov(c):
+        return (RHO["DD"] * (c["D"] ** 2 - c["qD"]) + RHO["AA"] * (c["A"] ** 2 - c["qA"])
+                + 2 * RHO["DA"] * c["D"] * c["A"])
+
+    def rel_sd(self, team):
+        """Relativ spredning per runde mot alle andre managere, med korrelasjon mellom lagkamerater.
+
+        Poengene dine minus snittmanagerens = sum over alle spillere av (eier du - eierandel) x poeng.
+        Spillere fra samme lag svinger sammen (RHO), så tre fra samme lag er mer risiko enn tre fra ulike.
+        """
+        sd, diag, clubs = self._rel_base()
+        total_cov = sum(self._club_cov(c) for c in clubs.values())
+        touched = {}
+        for p in team:
+            s = sd.get(p["id"], 0.0)
+            o = self.own(p)
+            g = "D" if p["element_type"] <= 2 else "A"
+            c = touched.setdefault(p["team"], dict(clubs.get(p["team"], {"D": 0.0, "A": 0.0, "qD": 0.0, "qA": 0.0})))
+            c[g] += s                                    # a går fra -eierandel til 1 - eierandel
+            c["q" + g] += ((1 - o) ** 2 - o ** 2) * s * s
+            diag += ((1 - o) ** 2 - o ** 2) * s * s
+        for t, c in touched.items():
+            total_cov += self._club_cov(c) - self._club_cov(clubs.get(t, {"D": 0, "A": 0, "qD": 0, "qA": 0}))
+        return math.sqrt(max(diag + total_cov, 0.0))
+
     def xp_gw(self, p, gw):
         key = (p["id"], gw)
         if key not in self._cache:
@@ -198,6 +244,40 @@ class Model:
             g = self.games.get((team, gw), [])
             out += [f"GW{gw} {self.teams[o]} ({'H' if h else 'B'})" for o, h in g] or [f"GW{gw} blank"]
         return "; ".join(out)
+
+
+FREE_MIN = 2   # minste gevinst (xP over horisonten) for å bruke et gratisbytte
+HIT_MIN = 6    # minste gevinst for å ta en hit på -4: klart over 4 for å tåle usikkerheten
+MAX_FT = 5
+
+
+def free_transfers(history, next_gw):
+    """Anslår gratisbytter til neste runde ut fra byttehistorikken.
+
+    Regler som 2025/26: 1 nytt bytte per runde, maks 5 spart, wildcard og free hit
+    bruker ingen gratisbytter. Ekstra bytter FPL deler ut (f.eks. under AFCON) er ikke med.
+    """
+    chips = {c["event"]: c["name"] for c in history.get("chips", [])}
+    ft = 1
+    for h in history["current"]:
+        e = h["event"]
+        if e < 2 or e >= next_gw:
+            continue
+        if chips.get(e) not in ("wildcard", "freehit"):
+            paid = h["event_transfers_cost"] // 4
+            ft = max(0, ft - (h["event_transfers"] - paid))
+        ft = min(MAX_FT, ft + 1)
+    return ft
+
+
+def price_note(p):
+    """FPL sin egen prisprognose: når spilleren ventes å stige eller falle 0,1m."""
+    for proj in p.get("price_change_projections") or []:
+        pct = float(proj["projected_percent"])
+        if abs(pct) >= 100:
+            when = "i natt" if proj["offset"] == 0 else f"om ca. {proj['offset']} døgn"
+            return f" | ventes å {'stige' if pct > 0 else 'falle'} {when}"
+    return ""
 
 
 CHIP_NAMES = {"wildcard": "Wildcard", "freehit": "Free hit", "bboost": "Bench boost",
@@ -307,16 +387,25 @@ def build(get=get, team_id=TEAM_ID):
             alerts.append(f"- {p['web_name']}: pris {'opp' if p['cost_change_event'] > 0 else 'ned'} "
                           f"{abs(p['cost_change_event']) / 10:.1f}m denne runden "
                           f"(nå {p['now_cost'] / 10:.1f}m)")
-        net = p["transfers_in_event"] - p["transfers_out_event"]
-        if abs(net) >= NET_ALERT:
-            alerts.append(f"- {p['web_name']}: netto {f'{net:+,}'.replace(',', ' ')} overganger "
-                          f"denne runden, kan {'stige' if net > 0 else 'falle'} i pris")
+        note = price_note(p)
+        if note:
+            alerts.append(f"- {p['web_name']} ({p['now_cost'] / 10:.1f}m){note}")
         for g in m.gws[:4]:
             n = len(m.games.get((p["team"], g), []))
             if n != 1:
                 alerts.append(f"- {p['web_name']}: {'ingen kamp' if n == 0 else 'dobbel runde'} i GW{g}")
     out += ["", "## Varsler"] + (alerts or ["- Ingen varsler for troppen."])
-    out += [""] + chip_plan(m, boot, get(f"entry/{team_id}/history/")["chips"], picks, nxt["id"])
+    history = get(f"entry/{team_id}/history/")
+    out += [""] + chip_plan(m, boot, history["chips"], picks, nxt["id"])
+
+    # Lagverdi: kjøp før prisøkning. Topp 1000 hadde over 3m mer i lagverdi enn snittet.
+    risers = sorted((p for p in players.values() if p["id"] not in mine and p["status"] == "a"
+                     and "stige" in price_note(p)), key=m.xp, reverse=True)[:6]
+    out += ["", "## Prisøkninger på vei (spillere du ikke har)",
+            "FPL sin egen prognose. Skal du kjøpe en av disse uansett, gjør det før økningen: "
+            "da øker lagverdien din."]
+    out += [f"- {p['web_name']} ({teams[p['team']]}, {POS[p['element_type']]}, {p['now_cost'] / 10:.1f}m), "
+            f"xP {H} {m.xp(p):.1f}{price_note(p)}" for p in risers] or ["- Ingen ventede prisøkninger."]
 
     # Kapteinsvalg for neste runde blant de 11 som starter
     cap = sorted(starters, key=lambda p: m.xp_gw(p, m.gws[0]), reverse=True)[:5]
@@ -378,20 +467,30 @@ def build(get=get, team_id=TEAM_ID):
                     best = (gain, old, p)
         return best
 
+    # Gratisbytter først. Hits (-4) bare når gevinsten er klart over 4 poeng:
+    # topp 1000 tok i snitt 0,1 hits på 15 runder, vanlige aktive managere 3,4.
+    ft = free_transfers(history, nxt["id"])
     plan, current, money = [], list(squad), bank
-    for step in range(3):
+    for step in range(5):
         s = best_swap(current, money)
-        if not s or s[0] < 2:
+        free = step < ft
+        if not s or s[0] < (FREE_MIN if free else HIT_MIN):
             break
         gain, old, new = s
         money += (old["now_cost"] - new["now_cost"]) / 10
         current = [new if p is old else p for p in current]
-        plan.append(f"{step + 1}. Ut {old['web_name']} -> inn {new['web_name']} "
-                    f"({teams[new['team']]}, {new['now_cost'] / 10:.1f}m), +{gain:.1f} xP {H}, "
-                    f"bank etterpå {money:.1f}m")
-    out += ["", f"## Byttplan (rekkefølge, ett bytte per gratisbytte)",
-            "Bytter med under 2 xP gevinst er ikke med: da er det bedre å spare byttet. "
+        plan.append(f"{step + 1}. {'Gratis' if free else 'Hit -4'}: ut {old['web_name']} -> inn {new['web_name']} "
+                    f"({teams[new['team']]}, {new['now_cost'] / 10:.1f}m), +{gain:.1f} xP {H}"
+                    f"{', netto +%.1f etter hit' % (gain - 4) if not free else ''}, bank etterpå {money:.1f}m"
+                    + price_note(new))
+    rest = ft - sum(1 for x in plan if "Gratis" in x)
+    out += ["", f"## Byttplan (anslått {ft} gratisbytte{'r' if ft != 1 else ''} til GW{nxt['id']})",
+            f"Gratisbytter brukes når gevinsten er minst {FREE_MIN} xP, hits bare ved minst {HIT_MIN} xP. "
+            "Gratisbytter som ikke brukes, spares (maks 5). Antall gratisbytter er regnet ut fra "
+            "historikken din og kan avvike, sjekk på FPL-siden. "
             "Bruker dagens pris, salgsprisen din kan være lavere."] + (plan or ["- Ingen bytter verdt det nå."])
+    if rest > 0 and plan:
+        out.append(f"- Spar de {rest} siste gratisbyttene.")
 
     out += ["", f"## Troppen etter GW{gw} (bank {bank:.1f}m)",
             "Bytter gjort etter forrige frist vises ikke."]
