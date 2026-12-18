@@ -1,5 +1,5 @@
 # FPL-data
-Oppdatert: 2026-12-17 12:39 norsk tid
+Oppdatert: 2026-12-18 12:16 norsk tid
 Neste: GW16, frist 2026-12-19 12:00 norsk tid
 
 ## Troppen etter GW15 (bank 5.4m)
@@ -44,9 +44,9 @@ Tallet i kampene er FPL sin vanskelighetsgrad 1-5. Salgspris kan avvike fra pris
 - Yeremy (CRY, MID, 5.5m, form 6.0, 58p) | ok | GW16 SUN (B, 3); GW17 ARS (H, 4); GW18 BOU (H, 3)
 - Gibbs-White (NFO, MID, 8.0m, form 5.6, 67p) | ok | GW16 EVE (H, 3); GW17 MUN (B, 3); GW18 NEW (B, 3)
 ### ANG
-- Calvert-Lewin (LEE, ANG, 6.4m, form 6.6, 72p) | ok | GW16 FUL (H, 2); GW17 AVL (B, 3); GW18 HUL (B, 3)
 - Mateta (CRY, ANG, 6.4m, form 6.6, 36p) | ok | GW16 SUN (B, 3); GW17 ARS (H, 4); GW18 BOU (H, 3)
 - Muniz (FUL, ANG, 5.3m, form 5.8, 42p) | ok | GW16 LEE (B, 4); GW17 BHA (H, 4); GW18 ARS (H, 4)
 - N.Jackson (AVL, ANG, 7.1m, form 5.4, 81p) | ok | GW16 CHE (B, 4); GW17 LEE (H, 3); GW18 LIV (H, 4)
 - Havertz (ARS, ANG, 7.4m, form 4.4, 57p) | ok | GW16 MUN (H, 2); GW17 CRY (B, 2); GW18 FUL (B, 2)
 - Thomas-Asante (COV, ANG, 5.0m, form 4.4, 45p) | ok | GW16 BOU (B, 3); GW17 CHE (H, 3); GW18 BRE (H, 3)
+- Strand Larsen (CRY, ANG, 5.9m, form 3.4, 40p) | ok | GW16 SUN (B, 3); GW17 ARS (H, 4); GW18 BOU (H, 3)
