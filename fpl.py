@@ -36,6 +36,8 @@ CALIB = 0.88         # modellen spådde ca. 13 % for høyt i testen (GW6-15), ju
 RHO = {"DD": 0.60, "AA": 0.14, "DA": 0.12}
 SHRINK = 900        # minutter før egne tall veier like mye som posisjonssnittet
 
+SAFE_CAPTAIN = 0.5   # xP du gir fra deg for en kaptein over 50 % eier (0 = bare xP teller)
+LINEUP_FORMATIONS = [(3, 4, 3), (3, 5, 2), (4, 4, 2), (4, 3, 3), (4, 5, 1), (5, 3, 2), (5, 4, 1)]
 GOAL_PTS = {1: 10, 2: 6, 3: 5, 4: 4}
 CS_PTS = {1: 4, 2: 4, 3: 1, 4: 0}
 DC_LIMIT = {2: 10, 3: 12, 4: 12}   # defensive bidrag som gir 2 poeng
@@ -238,6 +240,32 @@ class Model:
         gws = gws or self.gws
         return sum(DECAY ** i * self.xp_gw(p, gw) for i, gw in enumerate(gws))
 
+    def best_lineup(self, squad, gw, safe=SAFE_CAPTAIN):
+        """Beste lovlige startellever for én runde: 1 keeper, minst 3 forsvarere,
+        2 midtbanespillere og 1 spiss. Gir (startellever, benk i bytterekkefølge, kaptein, visekaptein)."""
+        x = lambda p: self.xp_gw(p, gw)
+        by = {k: sorted((p for p in squad if p["element_type"] == k), key=x, reverse=True) for k in POS}
+        best = None
+        for d, mid, f in LINEUP_FORMATIONS:
+            if len(by[2]) < d or len(by[3]) < mid or len(by[4]) < f or not by[1]:
+                continue
+            xi = by[1][:1] + by[2][:d] + by[3][:mid] + by[4][:f]
+            v = sum(x(p) for p in xi)
+            if best is None or v > best[0]:
+                best = (v, xi)
+        xi = best[1]
+        rest = [p for p in squad if p not in xi]
+        # FPL: reservekeeper har egen plass, utespillerne byttes inn i rekkefølge
+        bench = ([p for p in rest if p["element_type"] == 1]
+                 + sorted((p for p in rest if p["element_type"] != 1), key=x, reverse=True))
+        ranked = sorted(xi, key=x, reverse=True)
+        # Trygt kapteinsvalg: en spiller over halvparten eier, innenfor `safe` xP fra toppen,
+        # foretrekkes. Står du uten ham som kaptein, taper du mye plassering når han leverer.
+        template = [p for p in ranked if self.own(p) >= 0.5 and x(p) >= x(ranked[0]) - safe]
+        cap = template[0] if template else ranked[0]
+        vice = next(p for p in ranked if p is not cap)
+        return xi, bench, cap, vice
+
     def fixtures_text(self, team, n=4):
         out = []
         for gw in self.gws[:n]:
@@ -278,6 +306,31 @@ def price_note(p):
             when = "i natt" if proj["offset"] == 0 else f"om ca. {proj['offset']} døgn"
             return f" | ventes å {'stige' if pct > 0 else 'falle'} {when}"
     return ""
+
+
+
+
+def lineup_text(m, squad, gw, teams, chip=None):
+    """Startellever, kaptein og benk for én runde som tekstlinjer."""
+    xi, bench, cap, vice = m.best_lineup(squad, gw)
+    x = lambda p: m.xp_gw(p, gw)
+    form = "-".join(str(sum(1 for p in xi if p["element_type"] == k)) for k in (2, 3, 4))
+    mult = 3 if chip == "3xc" else 2
+    total = sum(x(p) for p in xi) + (mult - 1) * x(cap) + (sum(x(p) for p in bench) if chip == "bboost" else 0)
+    head = f"GW{gw} ({form}), xP {total:.1f}"
+    if chip == "bboost":
+        head += ", bench boost: benken teller også"
+    if chip == "3xc":
+        head += f", triple captain på {cap['web_name']}"
+    lines = [head,
+             "  Start: " + ", ".join(
+                 f"{p['web_name']}{' (K)' if p is cap else ' (VK)' if p is vice else ''} {x(p):.1f}" for p in
+                 sorted(xi, key=lambda p: (p["element_type"], -x(p)))),
+             "  Benk: " + ", ".join(
+                 [f"{p['web_name']} (keeper) {x(p):.1f}" for p in bench if p["element_type"] == 1]
+                 + [f"{i}. {p['web_name']} {x(p):.1f}" for i, p in
+                    enumerate((p for p in bench if p["element_type"] != 1), 1)])]
+    return lines
 
 
 CHIP_NAMES = {"wildcard": "Wildcard", "freehit": "Free hit", "bboost": "Bench boost",
@@ -417,6 +470,11 @@ def build(get=get, team_id=TEAM_ID):
         out.append(f"{i}. {p['web_name']} ({teams[p['team']]}) xP {m.xp_gw(p, m.gws[0]):.1f} "
                    f"±{m.sd_gw(p, m.gws[0]):.1f}, eid {m.own(p):.0%} ({kind}) | "
                    + m.fixtures_text(p["team"], 1))
+
+    out += ["", "## Beste lag neste runde (din tropp)",
+            f"Ut fra xP for GW{m.gws[0]}. Kapteinen er den mest eide spilleren hvis han er innen "
+            f"{SAFE_CAPTAIN} xP fra toppen (trygt valg), ellers den med høyest xP."]
+    out += lineup_text(m, squad, m.gws[0], teams)
 
     # Spillere mange eier som du mangler: de koster deg plasseringer når de leverer
     missing = sorted((p for p in players.values() if p["id"] not in mine and m.own(p) >= 0.20

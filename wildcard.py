@@ -12,7 +12,7 @@ import itertools
 import sys
 from collections import Counter
 
-from fpl import POS, TEAM_ID, Model, get
+from fpl import POS, TEAM_ID, Model, get, lineup_text
 
 FORMATIONS = [(3, 4, 3), (3, 5, 2), (4, 4, 2), (4, 3, 3), (4, 5, 1), (5, 3, 2), (5, 4, 1)]
 SQUAD = {1: 2, 2: 5, 3: 5, 4: 3}
@@ -180,11 +180,9 @@ def main():
         return
     _, form, xi, bench = best
     t = m.teams
-    order = sorted(xi, key=lambda p: -xp1[p["id"]])
     cost = sum(p["now_cost"] for p in xi + bench)
     print(f"Wildcard ({profile}) for GW{gws[0]}-GW{gws[-1]}: formasjon {'-'.join(map(str, form))}, "
           f"pris {cost / 10:.1f}m av {budget / 10:.1f}m (bank {(budget - cost) / 10:.1f}m)")
-    print(f"Kaptein: {order[0]['web_name']}, visekaptein: {order[1]['web_name']}")
     print(f"Startelleveren: xP {sum(xp[p['id']] for p in xi):.1f}, "
           f"snitt eierandel {sum(m.own(p) for p in xi) / 11:.0%}, "
           f"relativ spredning ±{m.rel_sd(xi):.1f} per runde")
@@ -193,11 +191,16 @@ def main():
     # Triple captain: beste runde for dette laget, ikke samme runde som wildcard eller bench boost
     stop = next((c["stop_event"] for c in boot.get("chips", []) if c["name"] == "3xc"
                  and c["start_event"] <= nxt["id"] <= c["stop_event"]), m.gws[-1])
-    tc = [(max(m.xp_gw(p, g) for p in xi), g, max(xi, key=lambda p: m.xp_gw(p, g)))
-          for g in m.gws if g <= stop and g not in (gws[0], bb)]
+    squad = xi + bench
+    tc = []
+    for g in m.gws:
+        if g <= stop and g not in (gws[0], bb):
+            cap = m.best_lineup(squad, g)[2]
+            tc.append((m.xp_gw(cap, g), g, cap))
+    tc_gw = None
     if tc:
-        x, g, p = max(tc, key=lambda t: t[0])
-        print(f"Triple captain: GW{g} med {p['web_name']} (xP {x:.1f}), siste frist GW{stop}")
+        x, tc_gw, p = max(tc, key=lambda t: t[0])
+        print(f"Triple captain: GW{tc_gw} med {p['web_name']} (xP {x:.1f}), siste frist GW{stop}")
     print()
     print(f"| Pos | Spiller | Klubb | Pris | xP neste | ± | Eid | xP {len(gws)} | Kamper |")
     print("|---|---|---|---|---|---|---|---|---|")
@@ -207,6 +210,13 @@ def main():
               f"{p['now_cost'] / 10:.1f} | {xp1[p['id']]:.1f} | {m.sd_gw(p, gws[0]):.1f} | "
               f"{m.own(p):.0%} | {xp[p['id']]:.1f} | "
               f"{m.fixtures_text(p['team'], 4)} |")
+
+    # Laget runde for runde: hvem som starter, kaptein og benkrekkefølge
+    print(f"\nStartellever per runde (velg dette hver runde, tabellen over er for hele perioden):")
+    for g in m.gws[:max(4, sum(1 for x in m.gws if x <= stop))]:
+        chip = "bboost" if g == bb else "3xc" if g == tc_gw else None
+        for line in lineup_text(m, squad, g, t, chip):
+            print(line)
 
 
 if __name__ == "__main__":
